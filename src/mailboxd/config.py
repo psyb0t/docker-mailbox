@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from decimal import Decimal, localcontext
 from email.errors import HeaderParseError
 from email.headerregistry import Address
 from email.utils import parseaddr
@@ -37,6 +38,36 @@ log = logging.getLogger(__name__)
 TlsMode = Literal["ssl", "starttls", "none"]
 Scope = Literal["read", "draft", "organize", "send", "delete", "admin"]
 ALL_SCOPES: tuple[str, ...] = ("read", "draft", "organize", "send", "delete", "admin")
+_DURATION_COMPONENT = r"([0-9]+(?:\.[0-9]+)?)(ms|s|m|h)"
+_DURATION_RE = re.compile(rf"(?:{_DURATION_COMPONENT})+")
+_DURATION_COMPONENT_RE = re.compile(_DURATION_COMPONENT)
+_DURATION_MAX_LENGTH = 64
+_DURATION_SECONDS = {
+    "ms": Decimal("0.001"),
+    "s": Decimal(1),
+    "m": Decimal(60),
+    "h": Decimal(3600),
+}
+_IMAP_TIMEOUT_MIN_SECONDS = _DURATION_SECONDS["ms"]
+_IMAP_TIMEOUT_MAX_SECONDS = _DURATION_SECONDS["h"]
+
+
+def _imap_timeout_seconds(value: str) -> float:
+    if not _DURATION_RE.fullmatch(value):
+        raise ValueError("timeout requires a duration such as 30s or 1m30s, using ms, s, m or h")
+    with localcontext() as context:
+        # Preserve small excesses at the bounds even when components have many digits.
+        context.prec = _DURATION_MAX_LENGTH * 2
+        seconds = sum(
+            (
+                Decimal(number) * _DURATION_SECONDS[unit]
+                for number, unit in _DURATION_COMPONENT_RE.findall(value)
+            ),
+            Decimal(0),
+        )
+    if not _IMAP_TIMEOUT_MIN_SECONDS <= seconds <= _IMAP_TIMEOUT_MAX_SECONDS:
+        raise ValueError("timeout must be between 1ms and 1h inclusive")
+    return float(seconds)
 
 
 class ImapConfig(BaseModel):
@@ -46,6 +77,17 @@ class ImapConfig(BaseModel):
     username: str
     password: str
     default_folder: str = "INBOX"
+    timeout: str = Field(default="30s", strict=True, max_length=_DURATION_MAX_LENGTH)
+
+    @field_validator("timeout")
+    @classmethod
+    def _valid_timeout(cls, value: str) -> str:
+        _imap_timeout_seconds(value)
+        return value
+
+    @property
+    def timeout_seconds(self) -> float:
+        return _imap_timeout_seconds(self.timeout)
 
 
 class Identity(BaseModel):

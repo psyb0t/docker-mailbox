@@ -92,7 +92,6 @@ _SPECIAL_NAMES: dict[str, list[str]] = {
 _SPECIAL_FLAGS = {"sent": "\\sent", "drafts": "\\drafts", "trash": "\\trash", "junk": "\\junk"}
 _special_cache: dict[tuple[str, int, str, str], tuple[float, str]] = {}
 _SPECIAL_TTL = 600.0
-_SOCKET_TIMEOUT_SECONDS = 30
 
 
 def _reject_control_chars(value: str, field: str) -> None:
@@ -171,10 +170,10 @@ def _connect(
             cfg.host,
             cfg.port,
             ssl_context=ssl.create_default_context(),
-            timeout=_SOCKET_TIMEOUT_SECONDS,
+            timeout=cfg.timeout_seconds,
         )
     else:
-        conn = _CappedIMAP4(cfg.host, cfg.port, timeout=_SOCKET_TIMEOUT_SECONDS)
+        conn = _CappedIMAP4(cfg.host, cfg.port, timeout=cfg.timeout_seconds)
     # Header fetches may legitimately exceed a very small message limit.
     conn.max_literal = max(message_max_bytes + 1, _HEADER_MAX_BYTES)
     try:

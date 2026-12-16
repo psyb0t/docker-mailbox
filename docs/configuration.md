@@ -87,6 +87,7 @@ A client can name a mailbox by its `name`, or by its IMAP or SMTP `username` whe
 | `host` | required | Server hostname |
 | `port` | `993` | 1 to 65535 |
 | `tls` | `ssl` | `ssl`, `starttls` or `none` |
+| `timeout` | `30s` | Socket timeout as a duration string, from `1ms` to `1h` inclusive. See [IMAP timeout](#imap-timeout) |
 | `username`, `password` | required | Login |
 | `default_folder` | `INBOX` | Folder used when a request names none |
 
@@ -101,7 +102,23 @@ A client can name a mailbox by its `name`, or by its IMAP or SMTP `username` whe
 | `save_sent` | `true` | Append a copy of each sent message to the Sent folder. Set `false` for providers that file sent mail themselves, such as Gmail |
 | `per_hour` | `send_guard.per_hour` | Per-mailbox send limit, 0 for unlimited |
 
-`ssl` and `starttls` verify the server certificate chain and hostname, and there is no setting to turn that off. Trust a private CA with `SSL_CERT_FILE` (see [Installation](installation.md#environment-variables)). IMAP and SMTP sockets time out after 30 seconds.
+`ssl` and `starttls` verify the server certificate chain and hostname, and there is no setting to turn that off. Trust a private CA with `SSL_CERT_FILE` (see [Installation](installation.md#environment-variables)). SMTP sockets time out after 30 seconds.
+
+#### IMAP timeout
+
+Set `mailboxes[].imap.timeout` separately for each account:
+
+```yaml
+imap:
+  host: imap.example.com
+  username: contact@example.com
+  password: ${PW}
+  timeout: "1m30s"
+```
+
+The default is `30s`. Combine numbers with `ms` (milliseconds), `s` (seconds), `m` (minutes) or `h` (hours). Components are added together, so `1m30s` means 90 seconds; decimals such as `1.5s` work too. The total must be between `1ms` and `1h`, inclusive. Values must be strings of at most 64 characters, with explicit units and no spaces or signs. Bare numbers, zero, negative values, unknown units and out-of-range durations stop startup with a configuration error. `${NAME}` environment substitution works as for other string fields.
+
+The timeout applies to connection setup and blocking socket reads and writes, including authentication, searches, fetches and logout, for every TLS mode. HTTP, MCP and the watcher use the same setting. It limits each blocking socket operation, not the total request duration. The watcher's IMAP IDLE wait uses its own interval. Restart the server and watcher after changing the value.
 
 Special folders are auto-detected from the IMAP `SPECIAL-USE` flags, then from common names:
 

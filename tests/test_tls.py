@@ -135,3 +135,23 @@ def test_starttls_requires_certificate_and_hostname_validation(
     context = kwargs.get("ssl_context") or kwargs.get("context") or (args[0] if args else None)
     assert context is not None
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+
+@pytest.mark.parametrize("duration,seconds", [(None, 30), ("1m30s", 90)])
+def test_imap_ssl_socket_retains_timeout(
+    tls_server: Any, monkeypatch: pytest.MonkeyPatch, duration: str | None, seconds: float
+) -> None:
+    port, certificate = tls_server("imap")
+    monkeypatch.setenv("SSL_CERT_FILE", certificate)
+    cfg = ImapConfig(
+        host="localhost",
+        port=port,
+        tls="ssl",
+        username="u",
+        password="REPLACE_ME",
+        **({"timeout": duration} if duration is not None else {}),
+    )
+    with imap_client.session(cfg) as session:
+        assert session.conn.sock.gettimeout() == seconds
+        session.folders()
+        assert session.conn.sock.gettimeout() == seconds

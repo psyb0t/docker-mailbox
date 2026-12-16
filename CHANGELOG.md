@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.11.0
+
+- Added per-account `imap.timeout` duration strings such as `30s` and `1m30s`, keeping the 30-second default. Values from `1ms` through `1h` apply to IMAP socket operations across HTTP, MCP and the watcher. Invalid values stop startup. Requested in issue #15.
+
 ## v0.10.0
 
 - Added `mcp.result_content` to choose where successful MCP tool results go. `both`, the default, keeps sending the result as JSON text and as `structuredContent`, as the MCP specification recommends. `text` or `structured` sends it once, which halves the size of large results such as attachment base64 and raw messages. Error results always keep their text block. Reported by @rimago in issue #14.

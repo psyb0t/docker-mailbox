@@ -123,6 +123,7 @@ mailboxes:
       host: imap.example.com
       port: 993
       tls: ssl              # ssl | starttls | none   (default ssl)
+      timeout: "30s"        # socket timeout: 1ms to 1h; compound values such as 1m30s
       username: contact@cgs.example
       password: ${MAILBOX_CONTACT_PASSWORD}
       default_folder: INBOX

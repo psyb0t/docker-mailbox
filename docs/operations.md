@@ -61,7 +61,7 @@ To restore: stop this deployment's server and watcher, keep a copy of the curren
 These changes matter when coming from older releases. The [changelog](https://github.com/psyb0t/docker-mailbox/blob/main/CHANGELOG.md) lists every release's "Breaking changes".
 
 - **State is required.** mailboxd keeps operational metadata and needs a writable, persistent state volume. Keep the volume when recreating containers.
-- **TLS is verified.** SSL and STARTTLS verify certificate chains and host names for IMAP and SMTP. Private servers need a certificate the container trusts; mount a CA bundle and set `SSL_CERT_FILE`. IMAP and SMTP sockets time out after 30 seconds.
+- **TLS is verified.** SSL and STARTTLS verify certificate chains and host names for IMAP and SMTP. Private servers need a certificate the container trusts; mount a CA bundle and set `SSL_CERT_FILE`. IMAP defaults to a `30s` socket timeout, configurable per account with [`imap.timeout`](configuration.md#imap-timeout). SMTP sockets time out after 30 seconds.
 - **Bare tokens still work** and still grant every scope on every mailbox. Replace them with named tokens that list their scopes.
 - **Delete means Trash.** Normal delete moves to Trash instead of erasing. Permanent deletion needs an explicit flag, Trash as the source and UIDPLUS.
 - **Senders must be identities.** Sender overrides must match a configured identity. Since v0.8.0, `*@domain` identities are patterns, not literal senders, and at least one concrete identity must exist.
