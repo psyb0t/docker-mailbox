@@ -18,7 +18,6 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
-from email import policy
 from email.message import EmailMessage, Message
 from email.utils import formatdate, getaddresses, parseaddr
 from typing import Any, Iterator
@@ -1135,7 +1134,7 @@ class Service:
                 uidvalidity = s.select(folder, readonly=True)
                 raw = self._fetch_raw(s, uid, folder)
             d["folder"] = folder
-            msg = email.message_from_bytes(raw, policy=policy.SMTP)
+            msg = email.message_from_bytes(raw, policy=compose.OUTGOING_POLICY)
             if not isinstance(msg, EmailMessage):
                 raise InvalidRequest("draft cannot be parsed as a message")
             compose.strip_internal_headers(msg)

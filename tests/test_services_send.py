@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import email
 from email import policy
+from http import HTTPStatus
 from pathlib import Path
+from typing import Any
 
 import pytest
 from test_services_fakes import (
@@ -31,6 +33,11 @@ from mailboxd.schemas import AttachmentIn, ComposeRequest, DraftUpdate, ReplyReq
 from mailboxd.services import Service
 
 Env = tuple[Service, FakeServer, Smtp]
+_LONG_PARENT_ID = "<parent-0123456789abcdef0123456789abcdef0123456789abcdef@mail.exchange.example>"
+_LONG_ANCESTOR_ID = (
+    "<ancestor-0123456789abcdef0123456789abcdef0123456789abcdef@mail.exchange.example>"
+)
+_REPLY_REFERENCES = ("<root@example.org>", _LONG_ANCESTOR_ID, _LONG_PARENT_ID)
 
 
 @pytest.fixture()
@@ -218,6 +225,119 @@ def test_reply_preserves_threading_with_a_folded_subject(
     assert message["Subject"] == expected
     assert message["In-Reply-To"] == "<orig@example.org>"
     assert message["References"] == "<root@example.org> <orig@example.org>"
+
+
+def assert_raw_reply_thread(raw: bytes, references: tuple[str, ...] = _REPLY_REFERENCES) -> None:
+    message = email.message_from_bytes(raw, policy=policy.compat32)
+    # Decoding these headers can hide an encoded word inside a message ID.
+    headers = {name.lower(): value for name, value in message.raw_items()}
+    assert headers["in-reply-to"].split() == [_LONG_PARENT_ID]
+    assert headers["references"].split() == list(references)
+
+
+@pytest.mark.parametrize("draft", [False, True], ids=["direct-send", "save-draft"])
+def test_reply_preserves_long_message_ids_in_raw_headers(env: Env, draft: bool) -> None:
+    svc, srv, smtp = env
+    references = "\n ".join(_REPLY_REFERENCES[:-1])
+    original = make_raw(msgid=_LONG_PARENT_ID).replace(
+        b"\n\n", f"\nReferences: {references}\n\n".encode("ascii"), 1
+    )
+    uid = srv.add("INBOX", original)
+
+    result = svc.reply(
+        principal("draft" if draft else "send"),
+        "main",
+        str(uid),
+        ReplyRequest(body_text="Thanks", draft=draft),
+    )
+
+    flags = srv.get("INBOX", uid).flags
+    if draft:
+        assert smtp.sent == [] and r"\Answered" not in flags
+        assert_raw_reply_thread(srv.get("Drafts", int(result["uid"])).raw)
+        return
+
+    ((message, _),) = smtp.sent
+    (sent_copy,) = srv.folders["Sent"]
+    assert r"\Answered" in flags
+    assert_raw_reply_thread(message.as_bytes())
+    assert_raw_reply_thread(message.as_string().encode("ascii"))
+    assert_raw_reply_thread(sent_copy.raw)
+
+
+@pytest.mark.parametrize("edit", [False, True], ids=["send-draft", "update-draft"])
+def test_existing_reply_draft_preserves_long_message_ids(env: Env, edit: bool) -> None:
+    svc, srv, smtp = env
+    original_uid = srv.add("INBOX", make_raw(msgid=_LONG_PARENT_ID))
+    references = "\n ".join(_REPLY_REFERENCES)
+    draft = make_raw(frm="contact@example.com", to="alice@example.org").replace(
+        b"\n\n",
+        f"\nIn-Reply-To: {_LONG_PARENT_ID}\nReferences: {references}\n\n".encode("ascii"),
+        1,
+    )
+    assert_raw_reply_thread(draft)
+    uid = str(srv.add("Drafts", draft, [r"\Draft"]))
+
+    if edit:
+        result = svc.update_draft(principal("draft"), "main", uid, DraftUpdate(body_text="Thanks"))
+        assert smtp.sent == []
+        assert r"\Answered" not in srv.get("INBOX", original_uid).flags
+        assert_raw_reply_thread(srv.get("Drafts", int(result["uid"])).raw)
+        return
+
+    svc.send_draft(principal("send"), "main", uid)
+    ((message, _),) = smtp.sent
+    (sent_copy,) = srv.folders["Sent"]
+    assert r"\Answered" in srv.get("INBOX", original_uid).flags
+    assert_raw_reply_thread(message.as_bytes())
+    assert_raw_reply_thread(sent_copy.raw)
+
+
+@pytest.mark.parametrize("draft", [False, True], ids=["direct-send", "draft-lifecycle"])
+def test_long_reply_thread_survives_smtp_delivery(
+    catch_all_mailbox_factory: Any, draft: bool
+) -> None:
+    wire_line_limit = 998
+    boundary_id_domain = "@example.org>"
+    local_part = "a" * (wire_line_limit - len(boundary_id_domain) - len(" <"))
+    boundary_id = f"<{local_part}{boundary_id_domain}"
+    references = (*_REPLY_REFERENCES[:-1], boundary_id, _LONG_PARENT_ID)
+    original_references = "\r\n ".join(references[:-1])
+    original = make_raw(subject="Réunion", msgid=_LONG_PARENT_ID).replace(b"\n", b"\r\n")
+    original = original.replace(
+        b"\r\n\r\n", f"\r\nReferences: {original_references}\r\n\r\n".encode("ascii"), 1
+    )
+    mailbox_path = "/mailboxes/catchall"
+    drafts_path = f"{mailbox_path}/drafts"
+    with catch_all_mailbox_factory() as (client, smtp, imap):
+        imap.folders["INBOX"].msgs[1] = original
+        response = client.post(
+            f"{mailbox_path}/messages/1/reply",
+            json={"body_text": "Thanks", "draft": draft, "quote": False},
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+        if draft:
+            uid = int(response.json()["uid"])
+            drafts = imap.folders["Drafts"].msgs
+            assert_raw_reply_thread(drafts[uid], references)
+            assert r"\Answered" not in imap.flags(1)
+            updated = client.put(f"{drafts_path}/{uid}", json={"body_text": "Thanks again"})
+            assert updated.status_code == HTTPStatus.OK, updated.text
+            new_uid = int(updated.json()["uid"])
+            assert uid not in drafts
+            assert_raw_reply_thread(drafts[new_uid], references)
+            assert smtp.messages == []
+            sent = client.post(f"{drafts_path}/{new_uid}/send")
+            assert sent.status_code == HTTPStatus.OK, sent.text
+            assert new_uid not in drafts
+
+        assert r"\Answered" in imap.flags(1)
+        (raw,) = smtp.messages
+        assert_raw_reply_thread(raw, references)
+        header_bytes, separator, _ = raw.partition(b"\r\n\r\n")
+        assert separator
+        assert max(map(len, header_bytes.split(b"\r\n"))) == wire_line_limit
+        assert email.message_from_bytes(raw, policy=policy.default)["Subject"] == "Re: Réunion"
 
 
 def test_reply_all_excludes_own_addresses_and_no_quote(env: Env) -> None:

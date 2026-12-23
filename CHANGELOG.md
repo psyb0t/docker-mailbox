@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.11.1
+
+- Preserve long message IDs in the `In-Reply-To` and `References` headers of replies and drafts so mail clients can keep replies in the original conversation. Reported in [issue #17](https://github.com/psyb0t/docker-mailbox/issues/17).
+
 ## v0.11.0
 
 - Added per-account `imap.timeout` duration strings such as `30s` and `1m30s`, keeping the 30-second default. Values from `1ms` through `1h` apply to IMAP socket operations across HTTP, MCP and the watcher. Invalid values stop startup. Requested in issue #15.

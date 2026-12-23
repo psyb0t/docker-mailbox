@@ -24,6 +24,44 @@ INTERNAL_HEADER_PREFIX = "X-Mailboxd-"
 SIGNATURE_MARKER_HEADER = "X-Mailboxd-Signed"
 _RE_PREFIX = re.compile(r"^\s*(re|aw|sv|fw|fwd|tr|réf)\s*:\s*", re.I)
 _SUBJECT_FOLD = re.compile(r"\r?\n[ \t]+")
+_THREADING_HEADERS = frozenset({"in-reply-to", "references"})
+_RFC5322_MAX_LINE_LENGTH = 998
+
+
+class _ThreadingPolicy(policy.EmailPolicy):
+    def _fold_message_ids(self, name: str, value: str) -> str | None:
+        if name.lower() not in _THREADING_HEADERS or not value.isascii():
+            return None
+
+        ids = value.split()
+        if not ids or ids != message_ids(value):
+            return None
+        if any(
+            not identifier.isprintable() or len(identifier) >= _RFC5322_MAX_LINE_LENGTH
+            for identifier in ids
+        ):
+            return None
+
+        limit = min(self.max_line_length or _RFC5322_MAX_LINE_LENGTH, _RFC5322_MAX_LINE_LENGTH)
+        # A long ID can exceed the preferred width. Encoding or splitting it breaks threading.
+        lines = [f"{name}:"]
+        for identifier in ids:
+            if len(lines[-1]) + 1 + len(identifier) <= limit:
+                lines[-1] += f" {identifier}"
+            else:
+                lines.append(f" {identifier}")
+        return self.linesep.join(lines) + self.linesep
+
+    def fold(self, name: str, value: str) -> str:
+        folded = self._fold_message_ids(name, value)
+        return super().fold(name, value) if folded is None else folded
+
+    def fold_binary(self, name: str, value: str) -> bytes:
+        folded = self._fold_message_ids(name, value)
+        return super().fold_binary(name, value) if folded is None else folded.encode("ascii")
+
+
+OUTGOING_POLICY = _ThreadingPolicy(linesep=policy.SMTP.linesep)
 
 
 @dataclass
@@ -177,7 +215,7 @@ def build_message(
         body_text, body_html = apply_signature(body_text, body_html, ident)
         signed = True
 
-    msg = EmailMessage(policy=policy.SMTP)
+    msg = EmailMessage(policy=OUTGOING_POLICY)
     msg["From"] = ident.formatted()
     if to:
         msg["To"] = ", ".join(to)
