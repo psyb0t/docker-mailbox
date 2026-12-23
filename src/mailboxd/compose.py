@@ -12,9 +12,10 @@ import mimetypes
 import re
 from dataclasses import dataclass
 from email import policy
+from email.headerregistry import BaseHeader, HeaderRegistry, UnstructuredHeader
 from email.message import EmailMessage, Message
 from email.utils import formatdate, getaddresses, make_msgid, parseaddr
-from typing import Iterable
+from typing import Any, Iterable
 
 from .config import Identity, SmtpConfig
 from .errors import InvalidIdentity, InvalidRequest
@@ -24,6 +25,29 @@ INTERNAL_HEADER_PREFIX = "X-Mailboxd-"
 SIGNATURE_MARKER_HEADER = "X-Mailboxd-Signed"
 _RE_PREFIX = re.compile(r"^\s*(re|aw|sv|fw|fwd|tr|réf)\s*:\s*", re.I)
 _SUBJECT_FOLD = re.compile(r"\r?\n[ \t]+")
+
+
+class _MessageIdsHeader(UnstructuredHeader, BaseHeader):
+    """In-Reply-To / References: folded between message ids, never inside one.
+
+    The default folding turns an id that does not fit on a line (Exchange ids are
+    80 characters long) into RFC 2047 encoded words. Those are not allowed in these
+    headers, so mail clients lose the link to the original message.
+    """
+
+    max_count = 1
+
+    def fold(self, *, policy: Any) -> str:
+        ids = message_ids(str(self))
+        if not ids:
+            return super().fold(policy=policy)
+        return f"{self.name}: " + f"{policy.linesep} ".join(ids) + policy.linesep
+
+
+_HEADERS = HeaderRegistry()
+_HEADERS.map_to_type("in-reply-to", _MessageIdsHeader)
+_HEADERS.map_to_type("references", _MessageIdsHeader)
+MESSAGE_POLICY = policy.EmailPolicy(linesep="\r\n", header_factory=_HEADERS)
 
 
 @dataclass
@@ -177,7 +201,7 @@ def build_message(
         body_text, body_html = apply_signature(body_text, body_html, ident)
         signed = True
 
-    msg = EmailMessage(policy=policy.SMTP)
+    msg = EmailMessage(policy=MESSAGE_POLICY)
     msg["From"] = ident.formatted()
     if to:
         msg["To"] = ", ".join(to)

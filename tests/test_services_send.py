@@ -220,6 +220,50 @@ def test_reply_preserves_threading_with_a_folded_subject(
     assert message["References"] == "<root@example.org> <orig@example.org>"
 
 
+def raw_header(raw: bytes, name: str) -> str:
+    """A header as it is on the wire: unfolded, without decoding encoded words."""
+    value = email.message_from_bytes(raw, policy=policy.compat32)[name]
+    return " ".join(str(value).split())
+
+
+@pytest.mark.parametrize("draft", [False, True])
+def test_reply_keeps_long_message_ids_intact(env: Env, draft: bool) -> None:
+    # Exchange message ids do not fit on a 78 character line
+    root, parent, orig = (
+        f"<{c * 40}@AB0PR00MB0000.namprd00.prod.outlook.com>" for c in ("A", "B", "C")
+    )
+    references = f"{root} {parent} {orig}"
+    svc, srv, smtp = env
+    # not through make_raw(msgid=...), which would encode the long ids itself
+    threading = f"Message-ID: {orig}\nReferences: {root}\n {parent}\n".encode()
+    raw_original = make_raw(msgid="<x@example.org>").replace(
+        b"Message-ID: <x@example.org>\n", threading, 1
+    )
+    uid = str(srv.add("INBOX", raw_original))
+
+    result = svc.reply(
+        principal("draft" if draft else "send"),
+        "main",
+        uid,
+        ReplyRequest(body_text="Thanks", draft=draft),
+    )
+    wire = []
+    if draft:
+        wire.append(srv.get("Drafts", int(result["uid"])).raw)
+        updated = svc.update_draft(
+            principal("draft"), "main", result["uid"], DraftUpdate(body_text="Thank you")
+        )
+        wire.append(srv.get("Drafts", int(updated["uid"])).raw)
+        result = svc.send_draft(principal("send"), "main", updated["uid"])
+    wire.append(smtp.sent[0][0].as_bytes())
+    wire.append(srv.get("Sent", int(result["sent_copy"]["uid"])).raw)
+
+    for raw in wire:
+        assert raw_header(raw, "In-Reply-To") == orig
+        assert raw_header(raw, "References") == references
+    assert r"\Answered" in srv.get("INBOX", int(uid)).flags
+
+
 def test_reply_all_excludes_own_addresses_and_no_quote(env: Env) -> None:
     svc, srv, smtp = env
     uid = put_original(srv, Cc="support@example.com, carol@example.net")
